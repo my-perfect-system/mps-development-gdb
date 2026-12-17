@@ -17,8 +17,12 @@
 #   MPS_GDB_ENABLE_TESTPROGRAMS skip test binaries build when 0
 #   MPS_GDB_REPO_BASE          plugin clone base (default /srv/repo/github)
 #
-# Order matters: heapview + stackview first, so gdb-plugins embeds their
-# init-<feature> hooks into `pwn`/`init-pwngdb` when present.
+# Order matters: gdb-plugins FIRST — the heapview/stackview self-verify runs
+# through `init-pwngdb` (a multiplexer define the plugins installer wires
+# into ~/.gdbinit), and peda's bundled six must already be fixed before it
+# loads inside that define. The plugins' `pwn` combo embeds
+# init-heapview/init-stackview only when those blocks are already wired, so
+# a fresh full install and a re-run converge on the same multiplexer.
 set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -60,6 +64,11 @@ ENABLE_TESTPROGRAMS="${MPS_GDB_ENABLE_TESTPROGRAMS:-1}"
 # installer as "skipped" — a rc!=0 from a feature must fail the whole run
 # (the ansible role reports PASS/FAIL per feature from these exits), so
 # each feature runs in an explicit if/else.
+if [[ "${ENABLE_PLUGINS}" = 1 ]]; then
+    bash "${SRC}/gdb-plugins/install.sh"
+else
+    echo "==> gdb-plugins skipped"
+fi
 if [[ "${ENABLE_HEAPVIEW}" = 1 ]]; then
     bash "${SRC}/heapview/install.sh"
 else
@@ -69,11 +78,6 @@ if [[ "${ENABLE_STACKVIEW}" = 1 ]]; then
     bash "${SRC}/stackview/install.sh"
 else
     echo "==> stackview skipped"
-fi
-if [[ "${ENABLE_PLUGINS}" = 1 ]]; then
-    bash "${SRC}/gdb-plugins/install.sh"
-else
-    echo "==> gdb-plugins skipped"
 fi
 if [[ "${ENABLE_TESTPROGRAMS}" = 1 ]]; then
     bash "${SRC}/testprograms/install.sh"

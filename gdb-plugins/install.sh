@@ -45,24 +45,32 @@ gdbinit_block() { # $1=name, content on stdin
     cat >> "$init"
     printf '# <<< %s <<<\n\n' "$name" >> "$init"
 }
-ensure_repo() { # dir url -- clone/pull into the root-owned common repo base (sudo)
+ensure_repo() { # dir url -- clone/pull into the (root-owned) common repo base
     if [ -d "$1/.git" ]; then
-        $SUDO git -C "$1" pull --ff-only --quiet >/dev/null 2>&1 \
-            || info "could not update $1 (offline?) -- keeping local copy"
+        # No sudo on the pull: under odem.development.gdb the per-user run
+        # cannot sudo (sudo inside `sudo -u` prompts) -- a root-owned clone
+        # just stays at the revision the role pulled.
+        git -C "$1" pull --ff-only --quiet >/dev/null 2>&1 \
+            || info "could not update $1 -- keeping local copy (role pulls as root)"
+    elif [ -w "$(dirname "$1")" ]; then
+        git clone --quiet "$2" "$1"
     else
-        $SUDO git clone --quiet "$2" "$1"
+        $SUDO git clone --quiet "$2" "$1" 2>/dev/null \
+            || { info "cannot clone into $1 without sudo"; return 0; }
     fi
 }
 
 # ---------------------------------------------------------------------------
 log "1/5  plugin sources ($REPO_BASE/{longld,scwuaptx,hugsy,pwndbg})"
-$SUDO install -d -m 0755 "$REPO_BASE"
+# Under the role REPO_BASE exists (root creates it) -- no sudo needed; a
+# missing base only needs sudo in standalone runs.
+[ -d "$REPO_BASE" ] || $SUDO install -d -m 0755 "$REPO_BASE" 2>/dev/null || true
 ensure_repo "$PEDA_DIR"   https://github.com/longld/peda.git     || bad "peda clone failed"
 ensure_repo "$PWNDB_DIR" https://github.com/scwuaptx/Pwngdb.git || bad "Pwngdb clone failed"
 ensure_repo "$GEF_DIR"   https://github.com/hugsy/gef.git       || bad "gef clone failed"
 HAVE_PWNDBG=0
 if [ -d "$PWNDBG_DIR/.git" ] || $SUDO git clone --quiet https://github.com/pwndbg/pwndbg.git "$PWNDBG_DIR" 2>/dev/null; then
-    $SUDO git -C "$PWNDBG_DIR" pull --ff-only --quiet >/dev/null 2>&1 || true
+    git -C "$PWNDBG_DIR" pull --ff-only --quiet >/dev/null 2>&1 || true
     if [ ! -d "$PWNDBG_DIR/.venv" ]; then
         info "building pwndbg venv (first run, takes a while)..."
         ($SUDO bash -c "cd '$PWNDBG_DIR' && ./setup.sh --update") >/dev/null 2>&1 || info "pwndbg setup failed -- it stays optional"

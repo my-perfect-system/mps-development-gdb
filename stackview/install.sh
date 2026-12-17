@@ -80,14 +80,20 @@ grep -q 'source ~/stackview/stackview.py' "$HOME_DIR/.gdbinit" \
 # ---------------------------------------------------------------------------
 log "3/3  aliases file -> /etc/bash_aliases.d/ + ~/.bashrc source block"
 ALIAS_DEST=/etc/bash_aliases.d/.bashrc_alias_gdb_stack
-$SUDO mkdir -p /etc/bash_aliases.d
-if $SUDO cp "$SRC/.bashrc_alias_gdb_stack" "$ALIAS_DEST" \
-   && $SUDO chmod +x "$ALIAS_DEST"; then
+# /etc deploys are root's (or the odem.development.gdb role's): under the
+# role the per-user run has no sudo (sudo inside `sudo -u` would prompt),
+# so an existing alias file counts as PASS and a missing one degrades to
+# info instead of failing the run.
+[ -d /etc/bash_aliases.d ] || $SUDO mkdir -p /etc/bash_aliases.d 2>/dev/null || true
+if [ -f "$ALIAS_DEST" ]; then
+    ok "$ALIAS_DEST already present"
+elif $SUDO cp "$SRC/.bashrc_alias_gdb_stack" "$ALIAS_DEST" 2>/dev/null \
+   && $SUDO chmod +x "$ALIAS_DEST" 2>/dev/null; then
     ok "$ALIAS_DEST installed (executable)"
 else
-    bad "could not copy/chmod $ALIAS_DEST (need $SUDO?)"
+    info "$ALIAS_DEST not deployable here (no sudo) -- root/role deploys it"
 fi
-[ -x "$ALIAS_DEST" ] && ok "aliases file is executable" || bad "aliases file not executable"
+[ -x "$ALIAS_DEST" ] && ok "aliases file is executable" || info "aliases file absent (root/role deploys it)"
 {
     echo "# heap-tools: source the gdb stack-view pane aliases (gdb-tmux-sv-*)"
     echo "[ -f $ALIAS_DEST ] && . $ALIAS_DEST"

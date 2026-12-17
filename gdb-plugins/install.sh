@@ -232,6 +232,12 @@ fi
     echo
     if [ "$HAVE_PWNDBG" = "1" ]; then
         echo "define init-pwndbg"
+        # pwndbg's gdbinit.py only adds the .venv site-packages when it can
+        # RESOLVE the venv: PWNDBG_VENV_PATH env, a share/ wheel layout, or a
+        # .pwndbg_root marker -- none exist in our checkout layout, so without
+        # this the deps (capstone6pwndbg, ...) are invisible to gdb
+        # (ModuleNotFoundError) while the venv itself is complete.
+        echo "set environment PWNDBG_VENV_PATH \"$PWNDBG_DIR/.venv\""
         echo "source ~/.gdbinit_pwndbg"
         echo "end"
         echo "document init-pwndbg"

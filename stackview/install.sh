@@ -50,12 +50,7 @@ bashrc_block() { # $1=name, content on stdin
 }
 
 # ---------------------------------------------------------------------------
-log "1/4  apt (tmux)"
-export DEBIAN_FRONTEND=noninteractive
-if $SUDO apt-get install -y tmux >/dev/null 2>&1; then ok "tmux present"; else bad "apt install tmux failed"; fi
-
-# ---------------------------------------------------------------------------
-log "2/4  files -> ~/stackview"
+log "1/3  files -> ~/stackview"
 mkdir -p "$DEST"
 cp "$SRC/stackview.py"       "$DEST/stackview.py"
 cp "$SRC/stackview-pane.sh"  "$DEST/stackview-pane.sh"
@@ -64,7 +59,7 @@ chmod +x "$DEST/stackview-pane.sh"
     && ok "stackview.py + stackview-pane.sh installed" || bad "files missing after copy"
 
 # ---------------------------------------------------------------------------
-log "3/4  ~/.gdbinit (init-stackview define)"
+log "2/3  ~/.gdbinit (init-stackview define)"
 GDBINIT="$HOME_DIR/.gdbinit"
 if [ -f "$GDBINIT" ] && ! grep -q '^# >>>' "$GDBINIT"; then
     [ -f "$HOME_DIR/.gdbinit.legacy" ] || cp "$GDBINIT" "$HOME_DIR/.gdbinit.legacy"
@@ -83,7 +78,7 @@ grep -q 'source ~/stackview/stackview.py' "$HOME_DIR/.gdbinit" \
     && ok "init-stackview wired into ~/.gdbinit" || bad "gdbinit block missing"
 
 # ---------------------------------------------------------------------------
-log "4/4  aliases file -> /etc/bash_aliases.d/ + ~/.bashrc source block"
+log "3/3  aliases file -> /etc/bash_aliases.d/ + ~/.bashrc source block"
 ALIAS_DEST=/etc/bash_aliases.d/.bashrc_alias_gdb_stack
 $SUDO mkdir -p /etc/bash_aliases.d
 if $SUDO cp "$SRC/.bashrc_alias_gdb_stack" "$ALIAS_DEST" \

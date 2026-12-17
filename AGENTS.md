@@ -1,20 +1,27 @@
-# AGENTS.md — heap-tools
+# AGENTS.md — mps-development-gdb
 
-Per-feature installers + Makefile for the gdb heap-debugging toolkit
-(peda + Pwngdb/angelheap + gef + pwndbg + auto heap-view pane).
-Deployed/tested on the local **testvm** (`ssh root@10.10.123.222`, Debian 13
-trixie, gdb 16.3/Python 3.13, glibc 2.41); should work on any Debian 13.
+Per-feature installers + Makefile for the gdb heap-debugging &
+reverse-engineering toolkit (peda + Pwngdb/angelheap + gef + pwndbg + auto
+heap-/stack-view panes). Lives in the my-perfect-system org
+(`bootstrap.sh` clones it to the common mps repo dir); the
+`odem.development.gdb` ansible role clones + runs it per opted-in user.
+Verified on Debian 13 (testvm, gdb 16.3/Python 3.13, glibc 2.41) and
+best-effort on Fedora 45 (hive, gdb 18.1/Python 3.15, glibc 2.44).
 
 ## Repo layout
 
 ```
-heap-tools/
+mps-development-gdb/
+├── bootstrap.sh           # curl | bash entry: clone/update this repo + install.sh
+├── install.sh             # distro detect -> install-{debian,fedora}.sh + feature installers
+├── install-debian.sh      # apt: gdb git python3 gcc libc6-dbg python3-six tmux
+├── install-fedora.sh      # dnf: gdb git python3 gcc python3-six tmux + glibc-debuginfo
 ├── Makefile               # make / make all | make <feature> | make clean
 ├── .gitignore             # ignores out/, __pycache__/
 ├── AGENTS.md              # this file
 ├── README.md              # user-facing docs
 ├── gdb-plugins/
-│   └── install.sh         # apt, clones, six fix, angelheap patch, .gdbinit mux
+│   └── install.sh         # plugin clones -> COMMON REPO LOCATION, six fix, angelheap patch, .gdbinit mux + gdbrpc line
 ├── heapview/
 │   ├── install.sh         # tmux, files -> ~/heapview, init-heapview + gdb-tmux-hv-* aliases
 │   ├── .bashrc_alias_gdb  # gdb-tmux-hv-* aliases -> installed to /etc/bash_aliases.d/
@@ -53,21 +60,27 @@ their hooks into `pwn`/`init-pwngdb` when present.
 ## What each feature installs
 
 ### gdb-plugins
-- apt: `gdb git python3 gcc libc6-dbg python3-six`
-- sources: `~/peda` (longld/peda), `~/Pwngdb` (scwuaptx/Pwngdb → pwngdb.py +
-  angelheap), `~/gef` (hugsy/gef), `~/pwndbg` (pwndbg/pwndbg; venv built only
-  if `.venv` missing)
-- `~/.gdbinit_pwndbg` → `source ~/pwndbg/gdbinit.py`
+- packages: from the TOP-LEVEL `install.sh` (`install-{debian,fedora}.sh` —
+  gdb, git, python3, gcc, six, tmux, libc debug symbols)
+- sources → **COMMON REPO LOCATION** (`$MPS_GDB_REPO_BASE`, default
+  `/srv/repo/github` — one clone per HOST, root-owned, sudo clone/pull):
+  `$REPO_BASE/longld/peda`, `$REPO_BASE/scwuaptx/Pwngdb` (pwngdb.py +
+  angelheap), `$REPO_BASE/hugsy/gef`, `$REPO_BASE/pwndbg/pwndbg`
+  (venv built inside its clone only if `.venv` is missing)
+- `~/.gdbinit` source lines use those ABSOLUTE shared paths (any user reads
+  the same clones); pwndbg venv runs as root (shared)
+- `~/.gdbinit_pwndbg` → `source $REPO_BASE/pwndbg/pwndbg/gdbinit.py`
   ⚠ gdb **command file**, NOT a symlink — `source` on `.py` executes it as Python
 - `~/.gdbinit` marker block `# >>> gdb-plugins >>>`: SyntaxWarning filter,
   `init-peda`, `init-pwngdb`, `init-pwndbg`*, `init-gef`*, `pwn`*
   (`init-pwndbg`+`init-pwngdb`+`init-heapview` if present), `hook-run`
-  (*only if the respective plugin is installed)
+  (*only if the respective plugin is installed), + `# >>> gdbrpc >>>` block
+  sourcing `~/.config/gdbrpc/bootstrap.py` ONLY when gdbrpc is installed
 - self-check with /tmp binaries: heapinfo, parseheap, SyntaxWarnings=0,
   tracemalloc double-free, pwn→pwndbg `heap`, gef `heap chunks`
 
 ### heapview
-- apt: `tmux`
+- packages (tmux): from the TOP-LEVEL `install.sh`
 - `~/heapview/heapview.py` + `~/heapview/heapview-pane.sh`
 - `~/.gdbinit` marker block `# >>> heapview >>>`: `init-heapview` define
 - `~/.bashrc` marker block `# >>> heap-tools >>>`: sources
@@ -172,7 +185,7 @@ files are never touched (only appended to).
 
 **Convention: the debugged binary lives in repo-local `out/`** (created by
 `make`, gitignored; `make clean` wipes). Test binaries: `out/heaptest`,
-`out/dblfree` — user targets go there too (`out/<name>`), run gdb from the
+`out/dblfree`, `out/gods` — user targets go there too (`out/<name>`), run gdb from the
 repo root. All examples below assume that.
 
 ```
@@ -216,13 +229,16 @@ tmux split-window -h 'bash ~/heapview/heapview-pane.sh arena'
 - peda py2 regexes emit `SyntaxWarning` on py3.13 — filtered via the
   gdb-plugins block.
 
-## Deploy to the testvm
+## Deploy
+
+Standard mps paths — standalone via `bootstrap.sh` (clones/updates this repo
+in the common mps repo dir and re-runs `install.sh`), or via the
+`odem.development.gdb` ansible role per opted-in user:
 
 ```
-scp -r heap-tools root@10.10.123.222:/root/
-ssh root@10.10.123.222
-cd /root/heap-tools && make        # all features, ordered
-# or: make gdb-plugins | make heapview | make testprograms
+curl -fsSL https://raw.githubusercontent.com/my-perfect-system/mps-development-gdb/main/bootstrap.sh | bash
+# or from a checkout: ./install.sh            # distro detect + all features
+# or developer style:     make                 # same order as install.sh
 ```
 
 ## Workflow for changes

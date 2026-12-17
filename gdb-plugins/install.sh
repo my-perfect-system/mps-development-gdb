@@ -1,23 +1,35 @@
 #!/usr/bin/env bash
 # gdb-plugins/install.sh -- peda + Pwngdb(angelheap) + gef + pwndbg for heap debugging
 #
-# 1. apt: gdb git python3 gcc libc6-dbg python3-six
-# 2. sources: ~/peda (longld/peda), ~/Pwngdb (scwuaptx/Pwngdb), ~/gef (hugsy/gef),
-#             ~/pwndbg (pwndbg/pwndbg, optional; venv built only if missing)
-# 3. six fix:          ~/peda/lib/six.py 1.9.0 -> system six (gdb16/Python3.13
+# 0. OS packages (gdb git python3 gcc [libc6-dbg|glibc-debuginfo] python3-six
+#    tmux) come from the TOP-LEVEL install.sh (per-distro
+#    install-{debian,fedora}.sh) -- NOT from here.
+# 1. sources: $REPO_BASE/{longld/peda,scwuaptx/Pwngdb,hugsy/gef,pwndbg/pwndbg}
+#    (COMMON REPO LOCATION, MPS_GDB_REPO_BASE, default /srv/repo/github --
+#    shared per host, root-owned, clone/pull via sudo; NOT per-user homes).
+#    pwndbg venv built inside its clone only if missing (best-effort, optional).
+# 2. six fix:          $PEDA_DIR/lib/six.py 1.9.0 -> system six (gdb16/Python3.13+
 #                     "No module named 'six.moves'")  [backup: six.py.old-1.9-0]
-# 4. angelheap patch:  tracemalloc() on glibc >= 2.41 (_int_malloc/_int_free removed
+# 3. angelheap patch:  tracemalloc() on glibc >= 2.41 (_int_malloc/_int_free removed
 #                     -> breakpoints on public malloc/free, $rdi args)
 #                     [backup: angelheap.py.orig, idempotent: TRACE_PUBLIC marker]
-# 5. ~/.gdbinit (marker block): SyntaxWarning filter, init-peda/init-pwndbg/
-#    init-gef/init-pwngdb defines, `pwn` combo define (init-pwndbg + init-pwngdb
-#    + init-heapview if heapview feature installed), hook-run (angelheap re-init)
-#    ~/.gdbinit_pwndbg -> source ~/pwndbg/gdbinit.py (gdb command file, NOT a symlink:
+# 4. ~/.gdbinit (marker block): SyntaxWarning filter, init-peda/init-pwndbg/
+#    init-gef defines (ABSOLUTE $REPO_BASE source lines -- shared clones), `pwn`
+#    combo define (init-pwndbg + init-pwngdb [+ init-heapview/init-stackview when
+#    installed]), hook-run (angelheap re-init), and the `# >>> gdbrpc >>>` block
+#    sourcing ~/.config/gdbrpc/bootstrap.py ONLY when gdbrpc is installed.
+#    ~/.gdbinit_pwndbg -> source $PWNDBG_DIR/gdbinit.py (gdb command file, NOT a symlink:
 #    source on .py executes it as Python)
-# 6. self-verification with /tmp test binaries
+# 5. self-verification with /tmp test binaries
 set -euo pipefail
 
 HOME_DIR="${HOME:?}"
+# Common repo location (matches odem.os.user's user_default_repo_dir root).
+REPO_BASE="${MPS_GDB_REPO_BASE:-${MPS_REPO_BASE:-/srv/repo/github}}"
+PEDA_DIR="$REPO_BASE/longld/peda"
+PWNDB_DIR="$REPO_BASE/scwuaptx/Pwngdb"
+GEF_DIR="$REPO_BASE/hugsy/gef"
+PWNDBG_DIR="$REPO_BASE/pwndbg/pwndbg"
 PASS=0; FAIL=0
 log()  { printf '\n\033[1;36m[gdb-plugins]\033[0m %s\n' "$*"; }
 info() { printf '         %s\n' "$*"; }
@@ -33,65 +45,56 @@ gdbinit_block() { # $1=name, content on stdin
     cat >> "$init"
     printf '# <<< %s <<<\n\n' "$name" >> "$init"
 }
-ensure_repo() { # dir url
+ensure_repo() { # dir url -- clone/pull into the root-owned common repo base (sudo)
     if [ -d "$1/.git" ]; then
-        git -C "$1" pull --ff-only --quiet >/dev/null 2>&1 \
+        $SUDO git -C "$1" pull --ff-only --quiet >/dev/null 2>&1 \
             || info "could not update $1 (offline?) -- keeping local copy"
     else
-        git clone --quiet "$2" "$1"
+        $SUDO git clone --quiet "$2" "$1"
     fi
 }
 
 # ---------------------------------------------------------------------------
-log "1/6  apt packages"
-export DEBIAN_FRONTEND=noninteractive
-$SUDO apt-get update -qq >/dev/null 2>&1 || info "apt update failed (offline?) -- continuing"
-if $SUDO apt-get install -y gdb git python3 gcc libc6-dbg python3-six >/dev/null 2>&1; then
-    ok "packages installed/present"
-else
-    bad "apt install failed -- check network/sources"
-fi
-
-# ---------------------------------------------------------------------------
-log "2/6  plugin sources (~/peda ~/Pwngdb ~/gef ~/pwndbg)"
-ensure_repo "$HOME_DIR/peda"   https://github.com/longld/peda.git     || bad "peda clone failed"
-ensure_repo "$HOME_DIR/Pwngdb" https://github.com/scwuaptx/Pwngdb.git || bad "Pwngdb clone failed"
-ensure_repo "$HOME_DIR/gef"    https://github.com/hugsy/gef.git       || bad "gef clone failed"
+log "1/5  plugin sources ($REPO_BASE/{longld,scwuaptx,hugsy,pwndbg})"
+$SUDO install -d -m 0755 "$REPO_BASE"
+ensure_repo "$PEDA_DIR"   https://github.com/longld/peda.git     || bad "peda clone failed"
+ensure_repo "$PWNDB_DIR" https://github.com/scwuaptx/Pwngdb.git || bad "Pwngdb clone failed"
+ensure_repo "$GEF_DIR"   https://github.com/hugsy/gef.git       || bad "gef clone failed"
 HAVE_PWNDBG=0
-if [ -d "$HOME_DIR/pwndbg/.git" ] || git clone --quiet https://github.com/pwndbg/pwndbg.git "$HOME_DIR/pwndbg" 2>/dev/null; then
-    git -C "$HOME_DIR/pwndbg" pull --ff-only --quiet >/dev/null 2>&1 || true
-    if [ ! -d "$HOME_DIR/pwndbg/.venv" ]; then
+if [ -d "$PWNDBG_DIR/.git" ] || $SUDO git clone --quiet https://github.com/pwndbg/pwndbg.git "$PWNDBG_DIR" 2>/dev/null; then
+    $SUDO git -C "$PWNDBG_DIR" pull --ff-only --quiet >/dev/null 2>&1 || true
+    if [ ! -d "$PWNDBG_DIR/.venv" ]; then
         info "building pwndbg venv (first run, takes a while)..."
-        (cd "$HOME_DIR/pwndbg" && ./setup.sh --update >/dev/null 2>&1) || info "pwndbg setup failed -- it stays optional"
+        ($SUDO bash -c "cd '$PWNDBG_DIR' && ./setup.sh --update") >/dev/null 2>&1 || info "pwndbg setup failed -- it stays optional"
     fi
     HAVE_PWNDBG=1
 fi
-[ -f "$HOME_DIR/peda/peda.py" ]     && ok "peda    present"      || bad "peda missing"
-[ -f "$HOME_DIR/Pwngdb/pwngdb.py" ] && ok "Pwngdb present"      || bad "Pwngdb missing"
-[ -f "$HOME_DIR/gef/gef.py" ]       && ok "gef     present"      || bad "gef missing"
+[ -f "$PEDA_DIR/peda.py" ]     && ok "peda    present"      || bad "peda missing"
+[ -f "$PWNDB_DIR/pwngdb.py" ] && ok "Pwngdb present"      || bad "Pwngdb missing"
+[ -f "$GEF_DIR/gef.py" ]       && ok "gef     present"      || bad "gef missing"
 [ "$HAVE_PWNDBG" = 1 ]              && ok "pwndbg  present"      || info "pwndbg unavailable (optional)"
 
 # ---------------------------------------------------------------------------
-log "3/6  peda six fix (bundled six 1.9.0 breaks on gdb16/Python3.13)"
-SIX_SYS=/usr/lib/python3/dist-packages/six.py
-if [ -f "$SIX_SYS" ]; then
-    if grep -q '__version__ = "1.9.0"' "$HOME_DIR/peda/lib/six.py" 2>/dev/null; then
-        [ -f "$HOME_DIR/peda/lib/six.py.old-1.9-0" ] || cp "$HOME_DIR/peda/lib/six.py" "$HOME_DIR/peda/lib/six.py.old-1.9-0"
-        cp "$SIX_SYS" "$HOME_DIR/peda/lib/six.py"
-        rm -rf "$HOME_DIR/peda/lib/__pycache__"
-        ok "replaced bundled six 1.9.0 with system six"
+log "2/5  peda six fix (bundled six 1.9.0 breaks on gdb16+/Python3.13+)"
+SIX_SYS="$(python3 -c 'import six; print(six.__file__)' 2>/dev/null || true)"
+if [ -n "$SIX_SYS" ] && [ -f "$SIX_SYS" ]; then
+    if grep -q '__version__ = "1.9.0"' "$PEDA_DIR/lib/six.py" 2>/dev/null; then
+        [ -f "$PEDA_DIR/lib/six.py.old-1-9-0" ] || cp "$PEDA_DIR/lib/six.py" "$PEDA_DIR/lib/six.py.old-1-9-0"
+        cp "$SIX_SYS" "$PEDA_DIR/lib/six.py"
+        rm -rf "$PEDA_DIR/lib/__pycache__"
+        ok "replaced bundled six 1.9.0 with system six ($SIX_SYS)"
     else
-        ok "already fixed ($(grep -m1 __version__ "$HOME_DIR/peda/lib/six.py" 2>/dev/null || echo 'unknown'))"
+        ok "already fixed ($(grep -m1 __version__ "$PEDA_DIR/lib/six.py" 2>/dev/null || echo 'unknown'))"
     fi
 else
     bad "system six.py not found -- install python3-six"
 fi
 
 # ---------------------------------------------------------------------------
-log "4/6  angelheap patch (tracemalloc on glibc >= 2.41)"
-if HOME="$HOME_DIR" python3 - <<'PYEOF' 2>/dev/null
+log "3/5  angelheap patch (tracemalloc on glibc >= 2.41)"
+if PWNDB_DIR="$PWNDB_DIR" python3 - <<'PYEOF' 2>/dev/null
 import os, shutil, sys
-p = os.path.join(os.environ["HOME"], "Pwngdb", "angelheap", "angelheap.py")
+p = os.path.join(os.environ["PWNDB_DIR"], "angelheap", "angelheap.py")
 src = open(p).read()
 if "TRACE_PUBLIC" in src:                     # already patched -> idempotent
     print("ALREADY_PATCHED")
@@ -166,7 +169,7 @@ else bad "angelheap patch failed"
 fi
 
 # ---------------------------------------------------------------------------
-log "5/6  ~/.gdbinit (multiplexer) + ~/.gdbinit_pwndbg"
+log "4/5  ~/.gdbinit (multiplexer) + ~/.gdbinit_pwndbg"
 # migration: legacy file (old install_gdb.bash, no marker blocks) -> backup + reset;
 # custom/unknown files are kept, only our block is appended
 GDBINIT="$HOME_DIR/.gdbinit"
@@ -182,16 +185,16 @@ fi
     echo "end"
     echo
     echo "define init-peda"
-    echo "source ~/peda/peda.py"
+    echo "source $PEDA_DIR/peda.py"
     echo "end"
     echo "document init-peda"
     echo "Initializes the PEDA (Python Exploit Development Assistant for GDB) framework"
     echo "end"
     echo
     echo "define init-pwngdb"
-    echo "source ~/peda/peda.py"
-    echo "source ~/Pwngdb/pwngdb.py"
-    echo "source ~/Pwngdb/angelheap/gdbinit.py"
+    echo "source $PEDA_DIR/peda.py"
+    echo "source $PWNDB_DIR/pwngdb.py"
+    echo "source $PWNDB_DIR/angelheap/gdbinit.py"
     [ -f "$HOME_DIR/heapview/heapview.py" ] && echo "source ~/heapview/heapview.py"
     [ -f "$HOME_DIR/stackview/stackview.py" ] && echo "source ~/stackview/stackview.py"
     echo "end"
@@ -208,9 +211,9 @@ fi
         echo "end"
         echo
     fi
-    if [ -f "$HOME_DIR/gef/gef.py" ]; then
+    if [ -f "$GEF_DIR/gef.py" ]; then
         echo "define init-gef"
-        echo "source ~/gef/gef.py"
+        echo "source $GEF_DIR/gef.py"
         echo "end"
         echo "document init-gef"
         echo "Initializes GEF (GDB Enhanced Features)"
@@ -239,14 +242,26 @@ fi
     echo "end"
 } | gdbinit_block gdb-plugins
 if [ "$HAVE_PWNDBG" = "1" ]; then
-    echo "source $HOME_DIR/pwndbg/gdbinit.py" > "$HOME_DIR/.gdbinit_pwndbg"
-    ok "~/.gdbinit_pwndbg -> ~/pwndbg/gdbinit.py"
+    echo "source $PWNDBG_DIR/gdbinit.py" > "$HOME_DIR/.gdbinit_pwndbg"
+    ok "~/.gdbinit_pwndbg -> $PWNDBG_DIR/gdbinit.py"
 fi
 grep -q 'define init-pwngdb' "$HOME_DIR/.gdbinit" \
     && ok "~/.gdbinit multiplexer written (backup: .gdbinit.legacy/.bak)" || bad "gdbinit block missing"
+# ---------------------------------------------------------------------------
+# gdbrpc bootstrap (some-random-tools/gdbrpc): source line ONLY when the
+# bootstrap exists -- odem.development.gdb ensures the install; standalone
+# installs opt in by installing gdbrpc first.
+GDBRPC_BOOT="$HOME_DIR/.config/gdbrpc/bootstrap.py"
+if [ -f "$GDBRPC_BOOT" ]; then
+    printf 'source %s\n' "$GDBRPC_BOOT" | gdbinit_block gdbrpc
+    ok "~/.gdbinit sources the gdbrpc bootstrap"
+else
+    sed -i "/^# >>> gdbrpc >>>$/,/^# <<< gdbrpc <<</d" "$HOME_DIR/.gdbinit" 2>/dev/null || true
+    info "gdbrpc not installed -- no bootstrap source line"
+fi
 
 # ---------------------------------------------------------------------------
-log "6/6  verification (/tmp test binaries)"
+log "5/5  verification (/tmp test binaries)"
 cat > /tmp/gtest.c <<'EOF'
 #include <stdio.h>
 #include <stdlib.h>
@@ -331,7 +346,7 @@ continue
 heap chunks
 quit
 EOF
-if [ -f "$HOME_DIR/gef/gef.py" ]; then
+if [ -f "$GEF_DIR/gef.py" ]; then
     OUT4=$(cd /tmp && timeout 150 gdb -q -batch -x /tmp/gt-gef.gdb ./gtest 2>&1 || true)
     OUT4=$(echo "$OUT4" | strip_ansi)
     echo "$OUT4" | grep -q 'Chunk(addr=' && ok "gef -> heap chunks"             || bad "gef heap broken"

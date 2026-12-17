@@ -42,7 +42,7 @@ class HeapViewHook(object):
     MASK64 = (1 << 64) - 1
     DEFAULT_VIEWS = ["heapinfo", "@arena"]
     # bare pane names (stripped) -> builtin view names
-    BUILTIN_ALIASES = {"arena": "@arena"}
+    BUILTIN_ALIASES = {"arena": "@arena", "tcache": "@tcache"}
 
     def __init__(self):
         self.enabled = True
@@ -89,6 +89,45 @@ class HeapViewHook(object):
             return "stop: %s at %s  (pc 0x%x, pid %d)" % (name, loc, pc, pid)
         except Exception:
             return "stop: (no frame)"
+
+    # --- view: @tcache (builtin) ---------------------------------------------
+    def fmt_tcache(self):
+        try:
+            tcache_ptr = gdb.parse_and_eval("tcache")
+        except Exception as e:
+            return "(tcache unavailable: %s\nneeds a running process + libc debug symbols)" % e
+
+        if int(tcache_ptr) == 0:
+            return "tcache           : (null -- no allocations yet)"
+
+        try:
+            tcache = tcache_ptr.dereference()
+        except Exception as e:
+            return "(tcache dereference failed: %s)" % e
+
+        lines = ["tcache struct    : 0x%x" % self._u(tcache_ptr)]
+        total = 0
+        try:
+            counts = tcache["counts"]
+            entries = tcache["entries"]
+            for i in range(64):
+                try:
+                    cnt = int(counts[i])
+                except Exception:
+                    break
+                if cnt <= 0:
+                    continue
+                try:
+                    ent = self._u(entries[i])
+                except Exception:
+                    ent = 0
+                total += cnt
+                sz = 0x20 + 0x10 * i
+                lines.append("  [idx %2d sz 0x%3x] count=%2d  head=0x%x" % (i, sz, cnt, ent))
+        except Exception as e:
+            lines.append("(tcache parse error: %s)" % str(e))
+        lines.append("total cached     : %d" % total)
+        return "\n".join(lines)
 
     # --- view: @arena (builtin) ----------------------------------------------
     def fmt_arena(self):
@@ -184,6 +223,8 @@ class HeapViewHook(object):
             new_files.append(path)
             if view == "@arena":
                 body = self.fmt_arena()
+            elif view == "@tcache":
+                body = self.fmt_tcache()
             else:
                 try:
                     body = gdb.execute(view, to_string=True).rstrip()

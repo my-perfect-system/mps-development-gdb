@@ -1,7 +1,10 @@
-# heap-tools
+# mps-development-gdb
 
-GDB heap- & stack-debugging toolkit for glibc — a small repo of **per-feature
-installers** orchestrated by a Makefile.
+GDB heap-debugging & reverse-engineering toolkit for glibc — a small repo of
+**per-feature installers** orchestrated by `install.sh` / a Makefile. Plugins
+(peda, Pwngdb/angelheap, GEF, pwndbg) clone into the **common repo location**
+(`/srv/repo/github`, shared per host); `odem.development.gdb` (the ansible
+role) installs this kit per opted-in user.
 
 | Feature | What you get |
 |---|---|
@@ -26,10 +29,11 @@ Everything is **idempotent** (re-run anytime) and **self-verifying**
 ## Quickstart
 
 ```bash
-# on the target machine (e.g. the testvm):
-git clone <this repo>       # or: scp -r heap-tools root@10.10.123.222:/root/
-cd heap-tools
-make                        # installs ALL features, in order
+# on the target machine — either standalone (curl entry point):
+curl -fsSL https://raw.githubusercontent.com/my-perfect-system/mps-development-gdb/main/bootstrap.sh | bash
+# or from a checkout of this repo:
+./install.sh                # distro detect (apt/dnf) + ALL features, in order
+make                        # developer style: same order via the Makefile
 ```
 
 or install features individually:

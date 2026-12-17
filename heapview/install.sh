@@ -50,11 +50,7 @@ bashrc_block() { # $1=name, content on stdin
     printf '# <<< %s <<<\n\n' "$name" >> "$file"
 }
 
-log "1/4  apt (tmux)"
-export DEBIAN_FRONTEND=noninteractive
-if $SUDO apt-get install -y tmux >/dev/null 2>&1; then ok "tmux present"; else bad "apt install tmux failed"; fi
-
-log "2/4  files -> ~/heapview"
+log "1/3  files -> ~/heapview"
 mkdir -p "$DEST"
 cp "$SRC/heapview.py"       "$DEST/heapview.py"
 cp "$SRC/heapview-pane.sh"  "$DEST/heapview-pane.sh"
@@ -62,7 +58,7 @@ chmod +x "$DEST/heapview-pane.sh"
 [ -f "$DEST/heapview.py" ] && [ -f "$DEST/heapview-pane.sh" ] \
     && ok "heapview.py + heapview-pane.sh installed" || bad "files missing after copy"
 
-log "3/4  ~/.gdbinit (init-heapview define)"
+log "2/3  ~/.gdbinit (init-heapview define)"
 # migration: legacy file (old install_gdb.bash, no marker blocks) -> backup + reset;
 # custom/unknown files are kept, only our block is appended
 GDBINIT="$HOME_DIR/.gdbinit"
@@ -82,8 +78,8 @@ fi
 grep -q 'source ~/heapview/heapview.py' "$HOME_DIR/.gdbinit" \
     && ok "init-heapview wired into ~/.gdbinit" || bad "gdbinit block missing"
 
-# --- 4/4: aliases file -> /etc/bash_aliases.d/ + ~/.bashrc source block ---------
-log "4/4  aliases file -> /etc/bash_aliases.d/ + ~/.bashrc source block"
+# --- 3/3: aliases file -> /etc/bash_aliases.d/ + ~/.bashrc source block ---------
+log "3/3  aliases file -> /etc/bash_aliases.d/ + ~/.bashrc source block"
 ALIAS_DEST=/etc/bash_aliases.d/.bashrc_alias_gdb
 $SUDO mkdir -p /etc/bash_aliases.d
 if $SUDO cp "$SRC/.bashrc_alias_gdb" "$ALIAS_DEST" \

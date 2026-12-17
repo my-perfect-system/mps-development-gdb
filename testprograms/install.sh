@@ -3,6 +3,7 @@
 #
 #   out/heaptest -- 3 mallocs + frees (break at line 9 = after the mallocs)
 #   out/dblfree  -- double free -> tcache abort (tracemalloc demo)
+#   out/gods     -- House of Gods PoC (asserts on modern glibc >= 2.27)
 #
 # out/ is repo-local (next to the Makefile) and gitignored (.gitignore).
 set -euo pipefail
@@ -18,8 +19,10 @@ bad()  { printf '  \033[1;31mFAIL\033[0m  %s\n' "$*"; FAIL=$((FAIL+1)); }
 log "1/2  build -> $DEST (repo-local, gitignored)"
 mkdir -p "$DEST"
 if gcc -g -O0 -o "$DEST/heaptest" "$SRC/heaptest.c" \
-   && gcc -g -O0 -o "$DEST/dblfree"  "$SRC/dblfree.c"; then
-    ok "heaptest + dblfree built in $DEST"
+   && gcc -g -O0 -o "$DEST/dblfree"  "$SRC/dblfree.c" \
+   && gcc -g -O0 -o "$DEST/gods" "$SRC/gods.c" \
+   ; then
+    ok "heaptest + dblfree + gods built in $DEST"
 else
     bad "build failed (is gcc installed?)"
 fi
@@ -29,6 +32,9 @@ log "2/2  verify"
 OUT=$("$DEST/dblfree" 2>&1 || true)
 echo "$OUT" | grep -q 'double free detected in tcache' \
     && ok "dblfree aborts with tcache double-free message" || bad "dblfree: expected tcache abort"
+OUTG=$("$DEST/gods" 2>&1 || true)
+echo "$OUTG" | grep -q 'House of Gods' \
+    && ok "gods runs (House of Gods PoC)" || bad "gods: expected House of Gods banner"
 
 echo
 echo "  testprograms: $PASS passed, $FAIL failed"

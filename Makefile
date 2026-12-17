@@ -5,7 +5,7 @@
 #   make gdb-plugins                    -- peda + Pwngdb/angelheap + gef + pwndbg (+fixes)
 #   make heapview                       -- auto-refresh heap panes (tmux)
 #   make stackview                      -- auto-refresh stack panes (tmux)
-#   make testprograms                   -- build test binaries (heaptest, dblfree) into out/
+#   make testprograms                   -- build test binaries (heaptest, dblfree, gods) into out/
 #
 # Installers are idempotent; every installer self-verifies (PASS/FAIL) and
 # exits non-zero on failure. Install order for `all`: heapview -> stackview

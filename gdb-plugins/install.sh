@@ -113,7 +113,9 @@ if PWNDB_DIR="$PWNDB_DIR" python3 - >/tmp/gdb-angelheap-patch.out 2>&1 <<'PYEOF'
 import os, shutil, sys
 p = os.path.join(os.environ["PWNDB_DIR"], "angelheap", "angelheap.py")
 src = open(p).read()
-if "TRACE_PUBLIC" in src:                     # already patched -> idempotent
+MARK_TRACE = "TRACE_PUBLIC" in src                              # trace_malloc patch?
+MARK_FAST = "fastbinsY member gone (glibc >= 2.44)" in src     # fastbinsY patch?
+if MARK_TRACE and MARK_FAST:                                    # both -> idempotent
     print("ALREADY_PATCHED")
     sys.exit(0)
 # Backup: copyFILE (never copy — copy also chmods the destination to the
@@ -130,23 +132,28 @@ def rep(old, new):
     assert src.count(old) == 1, "anchor not unique: %r" % old[:60]
     src = src.replace(old, new)
 
-rep("system_mem = 0x21000\n",
-    "system_mem = 0x21000\n\n"
-    "# Pwngdb patch: when glibc >= 2.41 removed _int_malloc/_int_free, trace the\n"
-    "# public malloc()/free() entry points instead (args are in rdi there, not rsi)\n"
-    "TRACE_PUBLIC = False\n")
+applied = []
 
-rep('''        if arch == "x86-64":
+# Patch 1: glibc >= 2.41 removed _int_malloc/_int_free -> trace the public
+# malloc()/free() entry points instead (args are in rdi there, not rsi).
+if not MARK_TRACE:
+    rep("system_mem = 0x21000\n",
+        "system_mem = 0x21000\n\n"
+        "# Pwngdb patch: when glibc >= 2.41 removed _int_malloc/_int_free, trace the\n"
+        "# public malloc()/free() entry points instead (args are in rdi there, not rsi)\n"
+        "TRACE_PUBLIC = False\n")
+
+    rep('''        if arch == "x86-64":
             reg = "$rsi"
             arg = int(gdb.execute("info register " + reg,to_string=True).split()[1].strip(),16)''',
-    '''        if arch == "x86-64":
+        '''        if arch == "x86-64":
             reg = "$rdi" if TRACE_PUBLIC else "$rsi"
             arg = int(gdb.execute("info register " + reg,to_string=True).split()[1].strip(),16)''')
 
-rep('''        if arch == "x86-64":
+    rep('''        if arch == "x86-64":
             reg = "$rsi"
             result = int(gdb.execute("info register " + reg,to_string=True).split()[1].strip(),16) + 0x10''',
-    '''        if arch == "x86-64":
+        '''        if arch == "x86-64":
             if TRACE_PUBLIC:
                 # public free(void *ptr): ptr in rdi is already the user pointer
                 reg = "$rdi"
@@ -155,11 +162,11 @@ rep('''        if arch == "x86-64":
                 reg = "$rsi"
                 result = int(gdb.execute("info register " + reg,to_string=True).split()[1].strip(),16) + 0x10''')
 
-rep('''    mallocbp = Malloc_Bp_handler("*" + "_int_malloc")
+    rep('''    mallocbp = Malloc_Bp_handler("*" + "_int_malloc")
     freebp = Free_Bp_handler("*" + "_int_free")
     memalignbp = Memalign_Bp_handler("*" + "_int_memalign")
     reallocbp = Realloc_Bp_handler("*" + "_int_realloc")''',
-    '''    global TRACE_PUBLIC
+        '''    global TRACE_PUBLIC
     # glibc >= 2.41 removed _int_malloc/_int_free; fall back to public entry points
     int_syms = True
     for s in ("_int_malloc", "_int_free"):
@@ -185,11 +192,30 @@ rep('''    mallocbp = Malloc_Bp_handler("*" + "_int_malloc")
     except Exception:
         reallocbp = None''')
 
+    applied.append("trace_malloc")
+
+# Patch 2: glibc >= 2.44 removed fastbinsY from struct malloc_state (the
+# fastbins are gone entirely) -> skip the fastbin dump instead of dying
+# on the missing member ("There is no member named fastbinsY").
+if not MARK_FAST:
+    rep('''    cmd = "x/" + word + "&((struct malloc_state *)" + hex(arena) + ").fastbinsY"
+    fastbinsY = int(gdb.execute(cmd,to_string=True).split(":")[0].split()[0].strip(),16)''',
+        '''    # glibc >= 2.44: fastbinsY member gone (glibc >= 2.44) -- fastbins were
+    # removed from malloc entirely; skip the fastbin dump instead of dying.
+    try:
+        cmd = "x/" + word + "&((struct malloc_state *)" + hex(arena) + ").fastbinsY"
+        fastbinsY = int(gdb.execute(cmd,to_string=True).split(":")[0].split()[0].strip(),16)
+    except Exception:
+        print("[-] no fastbins (glibc >= 2.44)")
+        return''')
+
+    applied.append("fastbinsY")
+
 open(p, "w").write(src)
-print("PATCHED")
+print("PATCHED:", ", ".join(applied))
 PYEOF
 then
-    ok "angelheap.py trace_malloc fallback in place"
+    ok "angelheap.py trace_malloc + fastbinsY compat in place"
 else
     bad "angelheap patch failed"
     show_evidence "$(cat /tmp/gdb-angelheap-patch.out)"
@@ -238,6 +264,11 @@ fi
         # this the deps (capstone6pwndbg, ...) are invisible to gdb
         # (ModuleNotFoundError) while the venv itself is complete.
         echo "set environment PWNDBG_VENV_PATH \"$PWNDBG_DIR/.venv\""
+        # pwndbg's gdbinit self-verifies the venv against uv.lock and runs
+        # `uv sync` ITSELF when it sees a mismatch -- as a non-root user
+        # against the role-owned .venv that write dies (EPERM) and takes the
+        # whole plugin down. The ROLE owns the sync; gdb must not.
+        echo "set environment PWNDBG_NO_AUTOUPDATE 1"
         echo "source ~/.gdbinit_pwndbg"
         echo "end"
         echo "document init-pwndbg"

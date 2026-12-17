@@ -56,10 +56,30 @@ ENABLE_HEAPVIEW="${MPS_GDB_ENABLE_HEAPVIEW:-1}"
 ENABLE_STACKVIEW="${MPS_GDB_ENABLE_STACKVIEW:-1}"
 ENABLE_TESTPROGRAMS="${MPS_GDB_ENABLE_TESTPROGRAMS:-1}"
 
-[[ "${ENABLE_HEAPVIEW}" = 1 ]]     && bash "${SRC}/heapview/install.sh"     || echo "==> heapview skipped"
-[[ "${ENABLE_STACKVIEW}" = 1 ]]    && bash "${SRC}/stackview/install.sh"     || echo "==> stackview skipped"
-[[ "${ENABLE_PLUGINS}" = 1 ]]      && bash "${SRC}/gdb-plugins/install.sh"   || echo "==> gdb-plugins skipped"
-[[ "${ENABLE_TESTPROGRAMS}" = 1 ]] && bash "${SRC}/testprograms/install.sh"  || echo "==> testprograms skipped"
+# NB: plain `[[ x ]] && run || echo skipped` under set -e MASKS a failing
+# installer as "skipped" — a rc!=0 from a feature must fail the whole run
+# (the ansible role reports PASS/FAIL per feature from these exits), so
+# each feature runs in an explicit if/else.
+if [[ "${ENABLE_HEAPVIEW}" = 1 ]]; then
+    bash "${SRC}/heapview/install.sh"
+else
+    echo "==> heapview skipped"
+fi
+if [[ "${ENABLE_STACKVIEW}" = 1 ]]; then
+    bash "${SRC}/stackview/install.sh"
+else
+    echo "==> stackview skipped"
+fi
+if [[ "${ENABLE_PLUGINS}" = 1 ]]; then
+    bash "${SRC}/gdb-plugins/install.sh"
+else
+    echo "==> gdb-plugins skipped"
+fi
+if [[ "${ENABLE_TESTPROGRAMS}" = 1 ]]; then
+    bash "${SRC}/testprograms/install.sh"
+else
+    echo "==> testprograms skipped"
+fi
 
 echo "==> mps-development-gdb install complete."
 echo "    In gdb: pwn   (default combo: pwndbg + pwngdb + heapview/stackview)"

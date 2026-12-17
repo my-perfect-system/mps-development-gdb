@@ -37,6 +37,12 @@ ok()   { printf '  \033[1;32mPASS\033[0m  %s\n' "$*"; PASS=$((PASS+1)); }
 bad()  { printf '  \033[1;31mFAIL\033[0m  %s\n' "$*"; FAIL=$((FAIL+1)); }
 [ "$(id -u)" -eq 0 ] && SUDO="" || SUDO="sudo"
 
+strip_ansi() { sed -e 's/\x1b\[[0-9;]*[a-zA-Z]//g' -e 's/\x01//g' -e 's/\x02//g'; }
+# show_evidence -- print the tail of a captured run on FAIL so the failing
+# checks diagnose themselves (missing/mismatched libc debuginfo, venv-only
+# python3, plugin tracebacks, ...) instead of guessing.
+show_evidence() { echo "$1" | strip_ansi | grep -vE '^\[.*(gdbrpc|debuginfod)|Debuginfod' | tail -12 | sed 's/^/         /'; }
+
 gdbinit_block() { # $1=name, content on stdin
     local name="$1" init="$HOME_DIR/.gdbinit"
     touch "$init"
@@ -103,14 +109,21 @@ fi
 
 # ---------------------------------------------------------------------------
 log "3/5  angelheap patch (tracemalloc on glibc >= 2.41)"
-if PWNDB_DIR="$PWNDB_DIR" python3 - <<'PYEOF' 2>/dev/null
+if PWNDB_DIR="$PWNDB_DIR" python3 - >/tmp/gdb-angelheap-patch.out 2>&1 <<'PYEOF'
 import os, shutil, sys
 p = os.path.join(os.environ["PWNDB_DIR"], "angelheap", "angelheap.py")
 src = open(p).read()
 if "TRACE_PUBLIC" in src:                     # already patched -> idempotent
     print("ALREADY_PATCHED")
     sys.exit(0)
-shutil.copy(p, p + ".orig")                   # backup (kept, never overwritten)
+# Backup: copyFILE (never copy — copy also chmods the destination to the
+# source mode, and chmod on a pre-existing root-owned .orig fails EPERM
+# for a non-owner under the role). A pre-existing .orig is kept as-is.
+if not os.path.exists(p + ".orig"):
+    shutil.copyfile(p, p + ".orig")
+    print("BACKUP", p + ".orig")
+else:
+    print("BACKUP EXISTS -- keeping existing", p + ".orig")
 
 def rep(old, new):
     global src
@@ -175,9 +188,13 @@ rep('''    mallocbp = Malloc_Bp_handler("*" + "_int_malloc")
 open(p, "w").write(src)
 print("PATCHED")
 PYEOF
-then ok "angelheap.py trace_malloc fallback in place"
-else bad "angelheap patch failed"
+then
+    ok "angelheap.py trace_malloc fallback in place"
+else
+    bad "angelheap patch failed"
+    show_evidence "$(cat /tmp/gdb-angelheap-patch.out)"
 fi
+rm -f /tmp/gdb-angelheap-patch.out
 
 # ---------------------------------------------------------------------------
 log "4/5  ~/.gdbinit (multiplexer) + ~/.gdbinit_pwndbg"
@@ -300,11 +317,6 @@ int main(void) {
 EOF
 gcc -g -O0 -o /tmp/gtest     /tmp/gtest.c     || bad "gtest build failed"
 gcc -g -O0 -o /tmp/gdblfree  /tmp/gdblfree.c  || bad "gdblfree build failed"
-strip_ansi() { sed -e 's/\x1b\[[0-9;]*[a-zA-Z]//g' -e 's/\x01//g' -e 's/\x02//g'; }
-# show_evidence -- print the tail of a captured check run on FAIL so the
-# failing checks diagnose themselves (missing/mismatched libc debuginfo,
-# venv-only python3, plugin tracebacks, ...) instead of guessing.
-show_evidence() { echo "$1" | strip_ansi | grep -vE '^\[.*(gdbrpc|debuginfod)|Debuginfod' | tail -12 | sed 's/^/         /'; }
 
 cat > /tmp/gt-check.gdb <<'EOF'
 set pagination off

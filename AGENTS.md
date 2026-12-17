@@ -171,6 +171,10 @@ files are never touched (only appended to).
    `sys.path.insert(0, .../lib)` shadows system six with bundled six 1.9.0,
    which breaks on Python 3.13 (gdb 16). Fix: system six 1.17 →
    `~/peda/lib/six.py` (backup `six.py.old-1.9-0`), delete stale `__pycache__`.
+   The system six is resolved through **gdb's embedded interpreter**
+   (`gdb -batch -ex 'python import six; print(six.__file__)'`) — the PATH
+   `python3` may be a per-user venv without six, which is NOT the
+   interpreter that loads peda.
 2. **angelheap tracemalloc** — "Can't create Breakpoint": glibc 2.41 removed
    `_int_malloc`/`_int_free`. Patch (backup `.orig`, idempotent via
    `TRACE_PUBLIC` marker): probe `_int_malloc` via `gdb.parse_and_eval`; if

@@ -84,7 +84,10 @@ fi
 
 # ---------------------------------------------------------------------------
 log "2/5  peda six fix (bundled six 1.9.0 breaks on gdb16+/Python3.13+)"
-SIX_SYS="$(python3 -c 'import six; print(six.__file__)' 2>/dev/null || true)"
+# Resolve six via GDB's EMBEDDED interpreter: peda loads inside gdb, so the
+# PATH python3 (often a per-user venv without six) is the wrong probe -- the
+# copy must be importable by the interpreter that actually loads peda.
+SIX_SYS="$(gdb -q -batch -ex 'python import six; print(six.__file__)' 2>/dev/null | tail -1 || true)"
 if [ -n "$SIX_SYS" ] && [ -f "$SIX_SYS" ]; then
     if grep -q '__version__ = "1.9.0"' "$PEDA_DIR/lib/six.py" 2>/dev/null; then
         [ -f "$PEDA_DIR/lib/six.py.old-1-9-0" ] || cp "$PEDA_DIR/lib/six.py" "$PEDA_DIR/lib/six.py.old-1-9-0"
@@ -298,6 +301,10 @@ EOF
 gcc -g -O0 -o /tmp/gtest     /tmp/gtest.c     || bad "gtest build failed"
 gcc -g -O0 -o /tmp/gdblfree  /tmp/gdblfree.c  || bad "gdblfree build failed"
 strip_ansi() { sed -e 's/\x1b\[[0-9;]*[a-zA-Z]//g' -e 's/\x01//g' -e 's/\x02//g'; }
+# show_evidence -- print the tail of a captured check run on FAIL so the
+# failing checks diagnose themselves (missing/mismatched libc debuginfo,
+# venv-only python3, plugin tracebacks, ...) instead of guessing.
+show_evidence() { echo "$1" | strip_ansi | grep -vE '^\[.*(gdbrpc|debuginfod)|Debuginfod' | tail -12 | sed 's/^/         /'; }
 
 cat > /tmp/gt-check.gdb <<'EOF'
 set pagination off
@@ -310,8 +317,8 @@ parseheap
 quit
 EOF
 OUT=$(cd /tmp && timeout 150 gdb -q -batch -x /tmp/gt-check.gdb ./gtest 2>&1 || true)
-echo "$OUT" | grep -q 'top:'  && ok "pwngdb heapinfo  -> arena/top/tcache"   || bad "heapinfo broken"
-echo "$OUT" | grep -q 'Used'  && ok "pwngdb parseheap  -> chunk table"        || bad "parseheap broken"
+if echo "$OUT" | grep -q 'top:'; then ok "pwngdb heapinfo  -> arena/top/tcache"; else bad "heapinfo broken"; show_evidence "$OUT"; fi
+if echo "$OUT" | grep -q 'Used'; then ok "pwngdb parseheap  -> chunk table"; else bad "parseheap broken"; show_evidence "$OUT"; fi
 N=$(echo "$OUT" | grep -c 'SyntaxWarning' || true)
 [ "$N" -eq 0 ]                    && ok "no SyntaxWarnings (filter active)"  || bad "$N SyntaxWarnings"
 
@@ -326,7 +333,7 @@ continue
 quit
 EOF
 OUT2=$(cd /tmp && timeout 150 gdb -q -batch -x /tmp/gt-trace.gdb ./gdblfree 2>&1 || true)
-echo "$OUT2" | grep -q 'double free detected' && ok "tracemalloc -> double-free detection" || bad "tracemalloc broken"
+if echo "$OUT2" | grep -q 'double free detected'; then ok "tracemalloc -> double-free detection"; else bad "tracemalloc broken"; show_evidence "$OUT2"; fi
 
 cat > /tmp/gt-pwn.gdb <<'EOF'
 set pagination off
@@ -340,7 +347,7 @@ EOF
 if [ "$HAVE_PWNDBG" = "1" ]; then
     OUT3=$(cd /tmp && timeout 150 gdb -q -batch -x /tmp/gt-pwn.gdb ./gtest 2>&1 || true)
     OUT3=$(echo "$OUT3" | strip_ansi)
-    echo "$OUT3" | grep -q 'Top chunk' && ok "pwn combo -> pwndbg heap works"  || bad "pwn/heap broken"
+    if echo "$OUT3" | grep -q 'Top chunk'; then ok "pwn combo -> pwndbg heap works"; else bad "pwn/heap broken"; show_evidence "$OUT3"; fi
 else
     info "pwndbg missing -- skipping pwn check"
 fi
